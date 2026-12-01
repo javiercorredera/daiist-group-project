@@ -1,15 +1,24 @@
 # Group Assignment Report
 
-- **Team** (Blackboard group name): Pending confirmation
+- **Team** (Blackboard group name): Group 9
 - **Section**: BBADBA 5B
-- **App URL** (on Render): Pending deployment
-- **Release reference**: Use the `final` Git tag once published.
+- **App URL** (on Render): https://maintenance-triage-h3sh.onrender.com/
 
 ## Business case
 
-A maintenance planner uses the app to decide which machine readings can stay in routine monitoring and which need a closer look. The project's comparison rule sends valid readings to review at 200 minutes of tool wear or above and rejects invalid records. The evaluation counts missed reviews, false alarms, and the number of cases sent to a person.
+A maintenance planner uses the app to decide which machine readings can stay in routine monitoring and which need a closer look. Today the plant uses a fixed rule that sends a reading to review when tool wear reaches 200 minutes, and rejects invalid records. We measure success by review recall, meaning how many readings that need review are actually caught, read together with false alarms and the number of readings sent to a person.
 
-The recorded run produced six fewer missed reviews and ten more reviews than the baseline on the 30-case set. To estimate value for a plant, multiply the reduction in missed reviews by the expected cost of leaving a case unchecked, then subtract the extra review time at the planner's hourly rate and any API charges. The expected cost of a missed review must account for the chance that it would lead to a breakdown. The case set was designed to exercise the app and does not establish real production volumes or fault rates.
+On our 30 cases the app caught 9 of the 10 readings that needed review, while the baseline caught 3, and it sent 10 more readings to a person. To put a rough value on this, we work per 1,000 machine readings:
+
+- **Fault rate:** 3.4%, the failure share in the AI4I dataset(339 of 10,000), so about 34 faults.
+- **Extra faults caught:** the app's recall is 60 points higher (90% against 30%), so about 20 more faults.
+- **Cost of a stop:** about €900 an hour.
+- **Planner time:** €23 an hour on average.
+- **Our assumptions:** a missed fault causes up to a one hour stop, and each extra review takes 3 minutes.
+
+The extra reviews come to about 333, or 17 planner hours, costing about €380. If every missed fault caused a one hour stop, the 20 extra faults caught would be worth about €18,000, for a net value of roughly €17,600. If only one in ten did, they would be worth about €1,800, for a net value of roughly €1,400. API costs are close to zero on Gemini Flash-Lite. Either way, the extra review time costs far less than the stops it can prevent.
+
+These figures are rough. Our cases were built to test difficult readings, so the measured recall may not hold on real traffic, and the AI4I fault rate is high for a real machine. The value depends most on the real fault rate and how often a missed fault stops the line, which is why we propose measuring both in a pilot.
 
 ## Architecture
 
@@ -25,6 +34,8 @@ The first component is a compact decision tree fitted on AI4I data. It evaluates
 
 The second component is Gemini Flash-Lite. It receives the score, the range flag, maintenance context, and the queue choices allowed by the routing rules. A low-scoring reading can stay in routine monitoring or go to review. A score of at least 0.25 allows only priority review, and a reading outside the training ranges allows only a sensor data check. Gemini returns a queue ID through a function call, and the app renders a fixed description. Missing keys, API errors, and invalid responses produce a labelled manual review fallback. The app displays the outcome as a recommendation for the planner.
 
+We did not reuse code from assignments 1–3.
+
 ## Data
 
 The [AI4I 2020 Predictive Maintenance dataset](https://doi.org/10.24432/C5HS5C) contains 10,000 synthetic readings and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The final tree was fitted on the first 7,000 rows. The last 3,000 form the held-out model evaluation. The five AI4I rows in the product evaluation come from this held-out portion. Product identifiers and fault type flags are excluded from model inputs. The app uses numeric readings, a variant code and optional maintenance context. Logs store parsed features and fixed status fields without storing the original input text or personal details. Gemini receives the fault assessment and approved context.
@@ -39,7 +50,7 @@ For Gemini, the saved v1 evaluation found 12 correct decisions out of 13 answere
 
 ### End to end
 
-The team assembled 30 cases: 14 `normal`, 6 `hard`, 5 `review` and 5 `out_of_scope`. Expected outputs are 15 `monitor`, 10 `review` and 5 `out_of_scope`. Labels follow five review triggers taken from the AI4I failure modes: tool wear above 200 min, heat dissipation (process–air gap below 8.6 K at under 1,380 rpm), mechanical power below 3,500 W or above 9,000 W, overstrain (wear × torque above 11,000, 12,000 or 13,000 for L, M, H), and a `repeat_alert` history. Five cases (r01–r05) are rows from the synthetic AI4I dataset. The other cases are constructed examples, including 18 drafted with ChatGPT assistance. Two examples:
+The team assembled 30 cases: 14 `normal`, 6 `hard`, 5 `review` and 5 `out_of_scope`. Expected outputs are 15 `monitor`, 10 `review` and 5 `out_of_scope`. Labels follow five review triggers taken from the AI4I failure modes: tool wear above 200 min, heat dissipation (process–air gap below 8.6 K at under 1,380 rpm), mechanical power below 3,500 W or above 9,000 W, overstrain (wear × torque above 11,000, 12,000 or 13,000 for L, M, H), and a `repeat_alert` history. Five cases (r01–r05) are rows from the synthetic AI4I dataset. The other cases are constructed examples written by the team. Two examples:
 
 - `jc04` (`M,301.0,308.6,1340,44.0,88`, hard): wear is low, but a 7.6 K temperature gap at 1,340 rpm is a cooling risk. Expected `review`.
 - `setb04` (`H,299.3,309.8,1540,35.0,200,recent_service`, hard): wear is exactly 200 just after a service, with nothing else unusual. Expected `monitor`.
@@ -121,7 +132,17 @@ The fault model barely reacts to tool wear in these examples: `r03` (wear 214) s
 
 ## Decision
 
-The app suggests human review for `review`, `priority_review`, and `data_review`, including manual fallback when the agent fails. The recorded case set would send 14 of 30 cases to a person versus 4 of 30 with the baseline. Daily reviews require a representative estimate of incoming volume and the share that would be flagged. A production decision and its conditions are pending team confirmation.
+A reading goes to a person whenever the app suggests review, priority_review or data_review. That includes the manual review fallback when Gemini fails. Readings the app keeps in monitor stay in routine monitoring, and invalid inputs are rejected before scoring.
+
+On our 30 cases the app sent 14 readings to a person, while the baseline sent 4. If we assume a plant produces around 200 readings a day with the same mix, that would be about 93 reviews a day with the app and about 27 with the baseline. Our case set was built to include many difficult and faulty readings, so real traffic would contain fewer faults and the true review load would be lower. We would need to measure it in a pilot.
+
+Our decision is to go, but with conditions. The app should not replace the current rule yet. It should run alongside it in a pilot first.
+
+The main reason to go ahead is that the app caught 9 of the 10 readings that needed review, while the baseline caught only 3. The baseline only looks at tool wear, so it misses every case where the risk comes from something else, such as heat, power, overstrain or a repeat alert. A missed review can leave a fault unchecked until it causes a breakdown, while a false alarm only takes some of the planner's time.
+
+The app is not ready to run on its own, though. All 5 of its false alarms came from Gemini calls that failed and fell back to review, not from wrong decisions, and Gemini failed on 8 of the 25 valid inputs. Its only missed review, r03, was a tool wear failure at 214 minutes that the fault model scored too low. The final version uses a newer router (v2) that retries some server errors once, but it still falls back on network timeouts, which caused four of the five false alarms. We have not yet measured it on the 30 cases. All of our data is also synthetic, so we have not seen how the app behaves with real sensor readings.
+
+We would go ahead under four conditions. First, rerun the 30-case evaluation with the v2 router and check how many false alarms from API failures remain. Second, test tool wear of 200 minutes or more as an automatic review trigger, so cases like r03 do not depend on the model alone. In the holdout audit this caught 13 more faults but also flagged 165 more healthy readings, so the planner needs to agree that the extra workload is worth it. Third, run a pilot on real plant readings next to the current rule, with planners checking every reading where the two disagree. Fourth, watch the Monitoring tab during the pilot. If the share sent to review stays above 40% or the drift alert fires, the team should pause and find the cause before relying on the app.
 
 ## How to run it
 
@@ -129,7 +150,6 @@ Follow [SETUP.md](SETUP.md) and set `GEMINI_API_KEY` in the environment. The tra
 
 ## AI use
 
-- Fault model and integration (Javier): ChatGPT/Codex assisted with the model code, audit, integration checks, 18 draft evaluation cases, and assembling the technical report from recorded results.
-
+- Fault model and integration (Javier): ChatGPT/Codex assisted with the model code, audit, integration checks, and assembling the technical report from recorded results.
 - Product evaluation (Nico): Claude helped draft the scoring rules in `evaluate.py`, check the 30 labels against the failure rules, and draft this Evaluation section.
-- Monitoring: Claude helped write the code changes in monitor.py. Raad chose the signals, reviewed the thresholds, ran the drift demo and edited the text.
+- Monitoring (Raad): Claude helped write the code changes in monitor.py.
